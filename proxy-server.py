@@ -118,8 +118,46 @@ def _convert_openai_message(msg: dict) -> dict | None:
     if isinstance(content, str):
         return {"role": role, "content": content}
     elif isinstance(content, list):
-        # Already in content block format — pass through (might be multimodal)
-        return {"role": role, "content": content}
+        # Convert OpenAI content blocks → Anthropic format
+        converted_blocks = []
+        for block in content:
+            if not isinstance(block, dict):
+                converted_blocks.append({"type": "text", "text": str(block)})
+            elif block.get("type") == "image_url":
+                # OpenAI: {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}
+                # Anthropic: {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}
+                iu = block.get("image_url", {})
+                url = iu.get("url", "")
+                if url.startswith("data:"):
+                    # data:image/png;base64,xxxxx
+                    header, b64data = url.split(",", 1)
+                    media_type = header.split(":")[1].split(";")[0] if ":" in header else "image/png"
+                    converted_blocks.append({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": media_type,
+                            "data": b64data,
+                        }
+                    })
+                elif url.startswith("http"):
+                    # External URL → convert to base64 (or use URL type)
+                    converted_blocks.append({
+                        "type": "image",
+                        "source": {
+                            "type": "url",
+                            "url": url,
+                        }
+                    })
+            elif block.get("type") == "text":
+                converted_blocks.append(block)
+            elif block.get("type") == "image":
+                # Already Anthropic format
+                converted_blocks.append(block)
+            else:
+                # Unknown type → treat as text
+                converted_blocks.append({"type": "text", "text": json.dumps(block)})
+        return {"role": role, "content": converted_blocks}
     elif content is None:
         return {"role": role, "content": ""}
     return {"role": role, "content": str(content)}
